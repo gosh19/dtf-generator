@@ -28,7 +28,7 @@ const state = {
   dpi: 300,
   widthMm: 0,
   heightMm: 0,
-  paddingPx: 0,
+  paddingPx: 2,
   clampToAlphaBBox: true,
 
   // Configuración de fondo transparente / Sacar fondo

@@ -194,6 +194,9 @@ window.AiParser = {
     let fillColor = { c: 0, m: 0, y: 0, k: 1 };
     let strokeColor = { c: 0, m: 0, y: 0, k: 1 };
     let strokeWidth = 1;
+    let lineJoin = 'miter';
+    let lineCap = 'butt';
+    let miterLimit = 10;
     let fillRule = 'nonzero'; // 0 XR = nonzero, 1 XR = evenodd
     let curSubpaths = [];
     let curPts = [];
@@ -239,20 +242,29 @@ window.AiParser = {
       }
       if (el.shapes) {
         for (const sh of el.shapes) {
-          for (const sp of sh.subpaths) {
-            for (const pt of sp.pts) {
-              let px = pt.x !== undefined ? pt.x : pt.x1;
-              let py = pt.y !== undefined ? pt.y : pt.y1;
-              if (sh.clip) {
-                px = Math.max(sh.clip.minX, Math.min(sh.clip.maxX, px));
-                py = Math.max(sh.clip.minY, Math.min(sh.clip.maxY, py));
-              }
-              if (px < minX) minX = px;
-              if (px > maxX) maxX = px;
-              if (py < minY) minY = py;
-              if (py > maxY) maxY = py;
-            }
+          const sb = this.getSubpathsBBox(sh.subpaths);
+          if (!sb) continue;
+          let sMinX = sb.minX, sMinY = sb.minY, sMaxX = sb.maxX, sMaxY = sb.maxY;
+          if (sh.doStroke && sh.strokeWidth > 0) {
+            const halfStroke = sh.strokeWidth * 0.5;
+            sMinX -= halfStroke;
+            sMaxX += halfStroke;
+            sMinY -= halfStroke;
+            sMaxY += halfStroke;
           }
+          if (sh.clip) {
+            if (sMaxX < sh.clip.minX || sMinX > sh.clip.maxX || sMaxY < sh.clip.minY || sMinY > sh.clip.maxY) {
+              continue;
+            }
+            sMinX = Math.max(sh.clip.minX, sMinX);
+            sMaxX = Math.min(sh.clip.maxX, sMaxX);
+            sMinY = Math.max(sh.clip.minY, sMinY);
+            sMaxY = Math.min(sh.clip.maxY, sMaxY);
+          }
+          if (sMinX < minX) minX = sMinX;
+          if (sMaxX > maxX) maxX = sMaxX;
+          if (sMinY < minY) minY = sMinY;
+          if (sMaxY > maxY) maxY = sMaxY;
         }
       }
       if (minX <= maxX && minY <= maxY) {
@@ -413,13 +425,23 @@ window.AiParser = {
             maxX: activeClip.maxX,
             maxY: activeClip.maxY,
             subpaths: activeClip.subpaths
-          } : null
+          } : null,
+          strokeWidth,
+          lineJoin,
+          lineCap,
+          miterLimit
         });
         continue;
       }
       if (line === 'Q') {
         const restored = gstateStack.pop();
         activeClip = restored ? restored.activeClip : null;
+        if (restored) {
+          strokeWidth = restored.strokeWidth;
+          lineJoin = restored.lineJoin;
+          lineCap = restored.lineCap;
+          miterLimit = restored.miterLimit;
+        }
         continue;
       }
 
@@ -456,6 +478,9 @@ window.AiParser = {
             fillColor: { ...lastShape.fillColor },
             strokeColor: { ...lastShape.strokeColor },
             strokeWidth: lastShape.strokeWidth,
+            lineJoin: lastShape.lineJoin,
+            lineCap: lastShape.lineCap,
+            miterLimit: lastShape.miterLimit,
             fillRule: lastShape.fillRule,
             doFill: lastShape.doFill,
             doStroke: lastShape.doStroke,
@@ -575,7 +600,17 @@ window.AiParser = {
       } else if (op === 'XR' && tokens.length >= 2) {
         fillRule = tokens[0] === '1' ? 'evenodd' : 'nonzero';
       } else if (op === 'w' && tokens.length >= 2) {
-        strokeWidth = parseFloat(tokens[0]) || 1;
+        const sw = parseFloat(tokens[0]);
+        if (!isNaN(sw)) strokeWidth = Math.max(0, sw);
+      } else if (op === 'j' && tokens.length >= 2) {
+        const jv = parseInt(tokens[0], 10);
+        lineJoin = jv === 1 ? 'round' : (jv === 2 ? 'bevel' : 'miter');
+      } else if (op === 'J' && tokens.length >= 2) {
+        const cv = parseInt(tokens[0], 10);
+        lineCap = cv === 1 ? 'round' : (cv === 2 ? 'square' : 'butt');
+      } else if (op === 'M' && tokens.length >= 2) {
+        const mv = parseFloat(tokens[0]);
+        if (!isNaN(mv) && mv > 0) miterLimit = mv;
       } else if (op === 'Bg') {
         // [tipo] (Nombre Degradado) xOrigin yOrigin angle length a b c d tx ty flag Bg
         const gm = line.match(/\(([^)]+)\)\s+([-\d.eE]+)\s+([-\d.eE]+)\s+([-\d.eE]+)\s+([-\d.eE]+)/);
@@ -620,6 +655,9 @@ window.AiParser = {
               fillColor: { ...fillColor },
               strokeColor: { ...strokeColor },
               strokeWidth,
+              lineJoin,
+              lineCap,
+              miterLimit,
               fillRule,
               doFill: (op === 'f' || op === 'F' || op === 'b' || op === 'B' || op === 'Bb' || op === 'bb'),
               doStroke: (op === 's' || op === 'S' || op === 'b' || op === 'B' || op === 'Bb' || op === 'bb'),
@@ -641,16 +679,9 @@ window.AiParser = {
         } else {
           // op === 'n' || op === 'N': newpath / descarte de trazado (ej. máscara de corte)
           if (isClipPath && curSubpaths.length > 0) {
-            let cMinX = Infinity, cMinY = Infinity, cMaxX = -Infinity, cMaxY = -Infinity;
-            for (const sp of curSubpaths) {
-              for (const pt of sp.pts) {
-                if (pt.x < cMinX) cMinX = pt.x;
-                if (pt.x > cMaxX) cMaxX = pt.x;
-                if (pt.y < cMinY) cMinY = pt.y;
-                if (pt.y > cMaxY) cMaxY = pt.y;
-              }
-            }
-            if (cMinX <= cMaxX && cMinY <= cMaxY) {
+            const cb = this.getSubpathsBBox(curSubpaths);
+            if (cb) {
+              const cMinX = cb.minX, cMinY = cb.minY, cMaxX = cb.maxX, cMaxY = cb.maxY;
               const clipObj = {
                 minX: cMinX,
                 minY: cMinY,
@@ -887,19 +918,88 @@ window.AiParser = {
     });
   },
 
-  getShapeBBox(sh) {
+  /**
+   * Calcula el rango exacto [min, max] de una coordenada 1D en una curva Bézier cúbica B(t), t en [0, 1].
+   */
+  getCubicBezierRange1D(p0, p1, p2, p3) {
+    let min = Math.min(p0, p3);
+    let max = Math.max(p0, p3);
+
+    const a = -p0 + 3 * p1 - 3 * p2 + p3;
+    const b = 2 * (p0 - 2 * p1 + p2);
+    const c = p1 - p0;
+
+    const evalAt = (t) => {
+      if (t > 0 && t < 1) {
+        const mt = 1 - t;
+        const v = mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+    };
+
+    if (Math.abs(a) < 1e-9) {
+      if (Math.abs(b) > 1e-9) {
+        evalAt(-c / b);
+      }
+    } else {
+      const disc = b * b - 4 * a * c;
+      if (disc >= 0) {
+        const sq = Math.sqrt(disc);
+        evalAt((-b + sq) / (2 * a));
+        evalAt((-b - sq) / (2 * a));
+      }
+    }
+    return { min, max };
+  },
+
+  /**
+   * Calcula la caja delimitadora geométrica exacta de un conjunto de subpaths,
+   * evaluando extremos reales de curvas Bézier cúbicas (no solo puntos ancla).
+   */
+  getSubpathsBBox(subpaths) {
+    if (!subpaths || subpaths.length === 0) return null;
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    if (sh && sh.subpaths) {
-      for (const sp of sh.subpaths) {
-        for (const pt of sp.pts) {
+    for (const sp of subpaths) {
+      if (!sp.pts || sp.pts.length === 0) continue;
+      let curX = 0, curY = 0;
+      let hasCur = false;
+      for (const pt of sp.pts) {
+        if (pt.cmd === 'C' && hasCur && pt.x1 !== undefined && pt.y1 !== undefined && pt.x2 !== undefined && pt.y2 !== undefined) {
+          const rx = this.getCubicBezierRange1D(curX, pt.x1, pt.x2, pt.x);
+          const ry = this.getCubicBezierRange1D(curY, pt.y1, pt.y2, pt.y);
+          if (rx.min < minX) minX = rx.min;
+          if (rx.max > maxX) maxX = rx.max;
+          if (ry.min < minY) minY = ry.min;
+          if (ry.max > maxY) maxY = ry.max;
+          curX = pt.x;
+          curY = pt.y;
+        } else if (pt.x !== undefined && pt.y !== undefined) {
           if (pt.x < minX) minX = pt.x;
           if (pt.x > maxX) maxX = pt.x;
           if (pt.y < minY) minY = pt.y;
           if (pt.y > maxY) maxY = pt.y;
+          curX = pt.x;
+          curY = pt.y;
+          hasCur = true;
         }
       }
     }
-    if (minX > maxX) return { minX: 0, minY: 0, maxX: 0, maxY: 0, widthPt: 0, heightPt: 0 };
+    if (minX > maxX || minY > maxY) return null;
+    return { minX, minY, maxX, maxY };
+  },
+
+  getShapeBBox(sh) {
+    const sb = sh ? this.getSubpathsBBox(sh.subpaths) : null;
+    if (!sb) return { minX: 0, minY: 0, maxX: 0, maxY: 0, widthPt: 0, heightPt: 0 };
+    let { minX, minY, maxX, maxY } = sb;
+    if (sh.doStroke && sh.strokeWidth > 0) {
+      const halfStroke = sh.strokeWidth * 0.5;
+      minX -= halfStroke;
+      maxX += halfStroke;
+      minY -= halfStroke;
+      maxY += halfStroke;
+    }
     return { minX, minY, maxX, maxY, widthPt: maxX - minX, heightPt: maxY - minY };
   },
 
@@ -929,12 +1029,13 @@ window.AiParser = {
    * CMYK (4 canales), Alpha (1 canal) y RGBA a la resolución indicada (ej. 300 PPP).
    */
   renderDesignToBuffers(design, dpi = 300, paddingPx = 0, rotate90 = false, stripVectorBg = false) {
-    const baseW = Math.max(1, Math.round((design.widthPt / 72) * dpi));
-    const baseH = Math.max(1, Math.round((design.heightPt / 72) * dpi));
+    const scale = dpi / 72;
+    const exactW = design.widthPt * scale;
+    const exactH = design.heightPt * scale;
+    const baseW = Math.max(1, Math.ceil(exactW));
+    const baseH = Math.max(1, Math.ceil(exactH));
     const unrotW = baseW + paddingPx * 2;
     const unrotH = baseH + paddingPx * 2;
-
-    const scale = dpi / 72;
 
     // Si el diseño es un único Raster incrustado con datos CMYK+Alfa nativos,
     // muestrear directamente los bytes CMYK+Alfa originales de Illustrator para máxima fidelidad!
@@ -1011,8 +1112,11 @@ window.AiParser = {
     ctx.clearRect(0, 0, unrotW, unrotH);
 
     // Transformar de coordenadas PostScript (minX..maxX, minY..maxY con Y hacia arriba) a píxeles
-    const tx = (x) => paddingPx + (x - design.minX) * scale;
-    const ty = (y) => paddingPx + (design.maxY - y) * scale;
+    // Centrando el resto subpíxel de Math.ceil para evitar recortes en los 4 bordes
+    const offsetX = paddingPx + (baseW - exactW) * 0.5;
+    const offsetY = paddingPx + (baseH - exactH) * 0.5;
+    const tx = (x) => offsetX + (x - design.minX) * scale;
+    const ty = (y) => offsetY + (design.maxY - y) * scale;
 
     const skipFirstBgShape = stripVectorBg && this.hasVectorBgPlate(design);
 
@@ -1115,10 +1219,13 @@ window.AiParser = {
       for (const sp of sh.clip.subpaths) {
         for (let i = 0; i < sp.pts.length; i++) {
           const pt = sp.pts[i];
-          const px = tx(pt.x);
-          const py = ty(pt.y);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+          if (i === 0 || pt.cmd === 'M') {
+            ctx.moveTo(tx(pt.x), ty(pt.y));
+          } else if (pt.cmd === 'C') {
+            ctx.bezierCurveTo(tx(pt.x1), ty(pt.y1), tx(pt.x2), ty(pt.y2), tx(pt.x), ty(pt.y));
+          } else {
+            ctx.lineTo(tx(pt.x), ty(pt.y));
+          }
         }
         if (sp.closed) ctx.closePath();
       }
@@ -1196,6 +1303,9 @@ window.AiParser = {
     if (sh.doStroke) {
       ctx.strokeStyle = this.cmykToCssRgb(sh.strokeColor);
       ctx.lineWidth = Math.max(0.5, sh.strokeWidth * scale);
+      ctx.lineJoin = sh.lineJoin || 'miter';
+      ctx.lineCap = sh.lineCap || 'butt';
+      ctx.miterLimit = sh.miterLimit || 10;
       ctx.stroke();
     }
 
@@ -1250,10 +1360,13 @@ window.AiParser = {
       for (const sp of r.clip.subpaths) {
         for (let i = 0; i < sp.pts.length; i++) {
           const pt = sp.pts[i];
-          const px = tx(pt.x);
-          const py = ty(pt.y);
-          if (i === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+          if (i === 0 || pt.cmd === 'M') {
+            ctx.moveTo(tx(pt.x), ty(pt.y));
+          } else if (pt.cmd === 'C') {
+            ctx.bezierCurveTo(tx(pt.x1), ty(pt.y1), tx(pt.x2), ty(pt.y2), tx(pt.x), ty(pt.y));
+          } else {
+            ctx.lineTo(tx(pt.x), ty(pt.y));
+          }
         }
         if (sp.closed) ctx.closePath();
       }
