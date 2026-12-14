@@ -307,6 +307,66 @@
     </section>
   </main>
 
+  <!-- Popup Flotante Inferior Derecho: Repetición Multi-Unidad -->
+  <div id="multiUnitPopup" class="multi-unit-popup" style="display:none;" role="dialog" aria-label="Repetición Multi-Unidad PDF">
+    <div class="multi-unit-popup-header">
+      <div class="multi-unit-popup-title-wrap">
+        <span class="card-title">Repetición Multi-Unidad</span>
+        <span id="multiUnitBadge" class="badge">1 unidad</span>
+      </div>
+      <button id="btnCloseMultiUnitPopup" type="button" class="btn btn-sm btn-icon multi-unit-close-btn" title="Ocultar panel flotante">✕</button>
+    </div>
+
+    <div class="multi-unit-popup-body">
+      <div class="form-grid">
+        <div class="field">
+          <label for="unitQuantityInput">Cantidad de unidades</label>
+          <input id="unitQuantityInput" type="number" step="1" min="1" max="500" value="1" disabled title="Cantidad de copias del diseño a incluir en el PDF" />
+        </div>
+        <div class="field">
+          <label for="sheetMaxWidthMmInput">Ancho rollo / hoja (mm)</label>
+          <input id="sheetMaxWidthMmInput" type="number" step="1" min="10" max="3000" value="280" disabled title="Ancho máximo disponible para acomodar las filas de unidades" />
+        </div>
+      </div>
+
+      <div id="multiUnitPresetsBar" class="multi-unit-presets">
+        <span class="multi-unit-presets-label">Ancho:</span>
+        <button type="button" class="btn btn-sm multi-width-preset btn-active" data-width="280" disabled>28 cm</button>
+        <button type="button" class="btn btn-sm multi-width-preset" data-width="300" disabled>30 cm</button>
+        <button type="button" class="btn btn-sm multi-width-preset" data-width="580" disabled>58 cm</button>
+        <button type="button" class="btn btn-sm multi-width-preset" data-width="210" disabled>A4</button>
+        <button type="button" class="btn btn-sm multi-width-preset" data-width="297" disabled>A3</button>
+      </div>
+
+      <div class="form-grid" style="margin-top:8px;">
+        <div class="field">
+          <label for="gapHorizontalMmInput">Espaciado horizontal (mm)</label>
+          <input id="gapHorizontalMmInput" type="number" step="0.5" min="0" max="500" value="5" disabled title="Separación horizontal entre unidades adyacentes" />
+        </div>
+        <div class="field">
+          <label for="gapVerticalMmInput">Espaciado vertical (mm)</label>
+          <input id="gapVerticalMmInput" type="number" step="0.5" min="0" max="500" value="5" disabled title="Separación vertical entre filas de unidades" />
+        </div>
+      </div>
+
+      <label class="checkbox-row" title="Si una fila queda incompleta con espacios vacíos, la completa automáticamente con copias adicionales del diseño">
+        <input id="autoCompleteRowChk" type="checkbox" checked disabled />
+        <span>Completar fila incompleta automáticamente</span>
+      </label>
+
+      <div id="multiUnitSummary" class="multi-unit-summary" style="display:none;"></div>
+
+      <button id="btnPopupExportPdf" type="button" class="btn btn-success multi-unit-export-btn" disabled>
+        ⬇ Descargar PDF
+      </button>
+    </div>
+  </div>
+
+  <!-- Botón compacto para reabrir el popup si el usuario lo cerró -->
+  <button id="btnOpenMultiUnitPopup" type="button" class="btn btn-primary multi-unit-reopen-btn" style="display:none;" title="Abrir panel de Repetición Multi-Unidad">
+    ⊞ Multi-Unidad (<span id="multiUnitReopenBadge">1 ud</span>)
+  </button>
+
   <script src="fzstd.min.js"></script>
   <script src="icc_data.js"></script>
   <script src="ai_parser.js"></script>

@@ -3,6 +3,14 @@
 // Soporta importación directa de Adobe Illustrator (.ai con Zona Gris) y .svg
 // ============================================================================
 
+const DEFAULT_MULTI_UNIT = {
+  quantity: 1,
+  sheetMaxWidthMm: 280,
+  gapHorizontalMm: 5,
+  gapVerticalMm: 5,
+  autoCompleteRow: true
+};
+
 const state = {
   sourceMode: null, // null | 'svg' | 'ai' | 'raster'
   svgText: null,
@@ -30,6 +38,11 @@ const state = {
   heightMm: 0,
   paddingPx: 2,
   clampToAlphaBBox: true,
+
+  // Configuración Multi-Unidad / Repetición en Plancha PDF
+  multiUnit: { ...DEFAULT_MULTI_UNIT },
+  multiUnitPopupOpen: false,
+  previewScale: 1,
 
   // Configuración de fondo transparente / Sacar fondo
   ignoreBgColor: false,
@@ -136,6 +149,24 @@ function updateUIState() {
   if (paddingPxInput) paddingPxInput.disabled = !hasFile;
   if (lockAspectChk) lockAspectChk.disabled = !hasFile;
   if (clampBBoxChk) clampBBoxChk.disabled = !hasFile;
+
+  // 3B. Popup Flotante: Repetición Multi-Unidad
+  const unitQuantityInput = document.getElementById('unitQuantityInput');
+  const sheetMaxWidthMmInput = document.getElementById('sheetMaxWidthMmInput');
+  const gapHorizontalMmInput = document.getElementById('gapHorizontalMmInput');
+  const gapVerticalMmInput = document.getElementById('gapVerticalMmInput');
+  const autoCompleteRowChk = document.getElementById('autoCompleteRowChk');
+  const btnPopupExportPdf = document.getElementById('btnPopupExportPdf');
+  const multiPresetBtns = document.querySelectorAll('.multi-width-preset');
+
+  if (unitQuantityInput) unitQuantityInput.disabled = !hasFile;
+  if (sheetMaxWidthMmInput) sheetMaxWidthMmInput.disabled = !hasFile;
+  if (gapHorizontalMmInput) gapHorizontalMmInput.disabled = !hasFile;
+  if (gapVerticalMmInput) gapVerticalMmInput.disabled = !hasFile;
+  if (autoCompleteRowChk) autoCompleteRowChk.disabled = !hasFile;
+  if (btnPopupExportPdf) btnPopupExportPdf.disabled = !hasFile;
+  multiPresetBtns.forEach(btn => { btn.disabled = !hasFile; });
+  updateMultiUnitUI();
 
   // 4. Card 3: Sacar fondo
   const btnAutoRemoveBg = document.getElementById('btnAutoRemoveBg');
@@ -264,6 +295,7 @@ function bindUIEvents() {
     renderViewTabs();
     renderPreviewCanvas();
     fitCanvasToViewport();
+    updateMultiUnitUI();
   });
 
   const btnManualCropMode = document.getElementById('btnManualCropMode');
@@ -374,6 +406,117 @@ function bindUIEvents() {
     state.clampToAlphaBBox = clampBBoxChk.checked;
     recomputeSpotChannelsAndRender();
   });
+
+  // Repetición Multi-Unidad en PDF
+  const unitQuantityInput = document.getElementById('unitQuantityInput');
+  const sheetMaxWidthMmInput = document.getElementById('sheetMaxWidthMmInput');
+  const gapHorizontalMmInput = document.getElementById('gapHorizontalMmInput');
+  const gapVerticalMmInput = document.getElementById('gapVerticalMmInput');
+  const autoCompleteRowChk = document.getElementById('autoCompleteRowChk');
+
+  if (unitQuantityInput) {
+    const applyQuantity = (normalizeInput) => {
+      const parsed = parseInt(unitQuantityInput.value, 10);
+      if (isNaN(parsed) || parsed < 1) {
+        if (!normalizeInput) return;
+        state.multiUnit.quantity = 1;
+      } else {
+        state.multiUnit.quantity = Math.max(1, Math.min(500, parsed));
+      }
+      if (normalizeInput) unitQuantityInput.value = state.multiUnit.quantity;
+      onMultiUnitConfigChanged(true);
+    };
+    unitQuantityInput.addEventListener('input', () => applyQuantity(false));
+    unitQuantityInput.addEventListener('change', () => applyQuantity(true));
+  }
+
+  if (sheetMaxWidthMmInput) {
+    const applySheetWidth = (normalizeInput) => {
+      const parsed = parseFloat(sheetMaxWidthMmInput.value);
+      if (isNaN(parsed) || parsed < 10) {
+        if (!normalizeInput) return;
+        state.multiUnit.sheetMaxWidthMm = Math.max(10, state.multiUnit.sheetMaxWidthMm || DEFAULT_MULTI_UNIT.sheetMaxWidthMm);
+      } else {
+        state.multiUnit.sheetMaxWidthMm = Math.max(10, Math.min(3000, parsed));
+      }
+      if (normalizeInput) sheetMaxWidthMmInput.value = +state.multiUnit.sheetMaxWidthMm.toFixed(2);
+      onMultiUnitConfigChanged(true);
+    };
+    sheetMaxWidthMmInput.addEventListener('input', () => applySheetWidth(false));
+    sheetMaxWidthMmInput.addEventListener('change', () => applySheetWidth(true));
+  }
+
+  document.querySelectorAll('.multi-width-preset').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const w = parseFloat(btn.getAttribute('data-width'));
+      if (!w || isNaN(w)) return;
+      state.multiUnit.sheetMaxWidthMm = w;
+      if (sheetMaxWidthMmInput) sheetMaxWidthMmInput.value = w;
+      onMultiUnitConfigChanged(true);
+    });
+  });
+
+  if (gapHorizontalMmInput) {
+    const applyGapX = (normalizeInput) => {
+      const parsed = parseFloat(gapHorizontalMmInput.value);
+      if (isNaN(parsed) || parsed < 0) {
+        if (!normalizeInput) return;
+        state.multiUnit.gapHorizontalMm = 0;
+      } else {
+        state.multiUnit.gapHorizontalMm = Math.max(0, Math.min(500, parsed));
+      }
+      if (normalizeInput) gapHorizontalMmInput.value = +state.multiUnit.gapHorizontalMm.toFixed(2);
+      onMultiUnitConfigChanged(true);
+    };
+    gapHorizontalMmInput.addEventListener('input', () => applyGapX(false));
+    gapHorizontalMmInput.addEventListener('change', () => applyGapX(true));
+  }
+
+  if (gapVerticalMmInput) {
+    const applyGapY = (normalizeInput) => {
+      const parsed = parseFloat(gapVerticalMmInput.value);
+      if (isNaN(parsed) || parsed < 0) {
+        if (!normalizeInput) return;
+        state.multiUnit.gapVerticalMm = 0;
+      } else {
+        state.multiUnit.gapVerticalMm = Math.max(0, Math.min(500, parsed));
+      }
+      if (normalizeInput) gapVerticalMmInput.value = +state.multiUnit.gapVerticalMm.toFixed(2);
+      onMultiUnitConfigChanged(true);
+    };
+    gapVerticalMmInput.addEventListener('input', () => applyGapY(false));
+    gapVerticalMmInput.addEventListener('change', () => applyGapY(true));
+  }
+
+  if (autoCompleteRowChk) {
+    autoCompleteRowChk.addEventListener('change', () => {
+      state.multiUnit.autoCompleteRow = autoCompleteRowChk.checked;
+      onMultiUnitConfigChanged(true);
+    });
+  }
+
+  const btnCloseMultiUnitPopup = document.getElementById('btnCloseMultiUnitPopup');
+  if (btnCloseMultiUnitPopup) {
+    btnCloseMultiUnitPopup.addEventListener('click', () => {
+      state.multiUnitPopupOpen = false;
+      updateMultiUnitUI();
+    });
+  }
+
+  const btnOpenMultiUnitPopup = document.getElementById('btnOpenMultiUnitPopup');
+  if (btnOpenMultiUnitPopup) {
+    btnOpenMultiUnitPopup.addEventListener('click', () => {
+      state.multiUnitPopupOpen = true;
+      updateMultiUnitUI();
+    });
+  }
+
+  const btnPopupExportPdf = document.getElementById('btnPopupExportPdf');
+  if (btnPopupExportPdf) {
+    btnPopupExportPdf.addEventListener('click', async () => {
+      await exportPdfFile();
+    });
+  }
 
   // Fondo / Transparencia
   const ignoreBgChk = document.getElementById('ignoreBgChk');
@@ -714,22 +857,27 @@ function bindUIEvents() {
     }
 
     if (!state.cmykBuffer) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = Math.floor(((e.clientX - rect.left) / rect.width) * state.widthPx);
-    const y = Math.floor(((e.clientY - rect.top) / rect.height) * state.heightPx);
-    if (x >= 0 && x < state.widthPx && y >= 0 && y < state.heightPx) {
-      const idx = y * state.widthPx + x;
-      const c = Math.round((state.cmykBuffer[idx * 4] / 255) * 100);
-      const m = Math.round((state.cmykBuffer[idx * 4 + 1] / 255) * 100);
-      const yv = Math.round((state.cmykBuffer[idx * 4 + 2] / 255) * 100);
-      const k = Math.round((state.cmykBuffer[idx * 4 + 3] / 255) * 100);
-      const a = Math.round((state.alphaBuffer[idx] / 255) * 100);
-      const spotsInfo = state.spotBuffers
-        .map(sb => `${sb.channel.name}:${Math.round((sb.inkMask[idx] / 255) * 100)}%`)
-        .join(' ');
+    const hit = mapCanvasEventToUnitPixel(e, canvas);
+    if (!hit) return;
+    if (hit.inGap) {
       document.getElementById('pixelInspector').textContent =
-        `X:${x} Y:${y} | CMYK(${c}%,${m}%,${yv}%,${k}%) Opacidad:${a}% | ${spotsInfo}`;
+        `X:${hit.sheetX} Y:${hit.sheetY} | Espacio entre unidades (0% tinta)`;
+      return;
     }
+    const idx = hit.unitY * state.widthPx + hit.unitX;
+    const c = Math.round((state.cmykBuffer[idx * 4] / 255) * 100);
+    const m = Math.round((state.cmykBuffer[idx * 4 + 1] / 255) * 100);
+    const yv = Math.round((state.cmykBuffer[idx * 4 + 2] / 255) * 100);
+    const k = Math.round((state.cmykBuffer[idx * 4 + 3] / 255) * 100);
+    const a = Math.round((state.alphaBuffer[idx] / 255) * 100);
+    const spotsInfo = state.spotBuffers
+      .map(sb => `${sb.channel.name}:${Math.round((sb.inkMask[idx] / 255) * 100)}%`)
+      .join(' ');
+    const prefix = hit.isMultiUnit
+      ? `Ud #${hit.unitIdx + 1} (${hit.col + 1},${hit.row + 1}) | X:${hit.sheetX} Y:${hit.sheetY}`
+      : `X:${hit.unitX} Y:${hit.unitY}`;
+    document.getElementById('pixelInspector').textContent =
+      `${prefix} | CMYK(${c}%,${m}%,${yv}%,${k}%) Opacidad:${a}% | ${spotsInfo}`;
   });
 
   canvas.addEventListener('mouseleave', () => {
@@ -779,9 +927,10 @@ function bindUIEvents() {
     if (state.activeView === 'pasteboard') return;
     if (!state.eyedropperActive || !state.rgbaBuffer) return;
 
-    const rect = canvas.getBoundingClientRect();
-    const cx = Math.floor(((e.clientX - rect.left) / rect.width) * state.widthPx);
-    const cy = Math.floor(((e.clientY - rect.top) / rect.height) * state.heightPx);
+    const hit = mapCanvasEventToUnitPixel(e, canvas);
+    if (!hit || hit.inGap) return;
+    const cx = hit.unitX;
+    const cy = hit.unitY;
     if (cx >= 0 && cx < state.widthPx && cy >= 0 && cy < state.heightPx) {
       const cIdx = (cy * state.widthPx + cx) * 4;
       let r = state.rgbaBuffer[cIdx];
@@ -790,9 +939,9 @@ function bindUIEvents() {
       const a = state.rgbaBuffer[cIdx + 3];
 
       // Si hizo clic sobre una zona que ya estaba transparente, leer el color original de rawRgbaBuffer
-      if (a === 0 && state.rawRgbaBuffer) {
-        const rx = Math.floor(((e.clientX - rect.left) / rect.width) * state.rawWidthPx);
-        const ry = Math.floor(((e.clientY - rect.top) / rect.height) * state.rawHeightPx);
+      if (a === 0 && state.rawRgbaBuffer && state.widthPx > 0 && state.heightPx > 0) {
+        const rx = Math.min(state.rawWidthPx - 1, Math.floor((cx / state.widthPx) * state.rawWidthPx));
+        const ry = Math.min(state.rawHeightPx - 1, Math.floor((cy / state.heightPx) * state.rawHeightPx));
         const rIdx = (ry * state.rawWidthPx + rx) * 4;
         r = state.rawRgbaBuffer[rIdx];
         g = state.rawRgbaBuffer[rIdx + 1];
@@ -1088,6 +1237,7 @@ function loadRasterFile(file) {
     document.getElementById('widthMmInput').value = +wMm.toFixed(2);
     document.getElementById('heightMmInput').value = +hMm.toFixed(2);
 
+    resetMultiUnitToDefaults(true);
     processCurrentDesign(true);
     hideLoading();
   };
@@ -1118,6 +1268,7 @@ async function loadAiArrayBuffer(arrayBuffer, fileName) {
   document.getElementById('aiSeparatorCard').style.display = 'block';
 
   rebuildAiDesignsList(false);
+  resetMultiUnitToDefaults(false);
 
   // Seleccionar el primer diseño principal pero mostrar el Mapa
   if (state.aiDoc.designs.length > 0) {
@@ -1127,6 +1278,7 @@ async function loadAiArrayBuffer(arrayBuffer, fileName) {
   renderViewTabs();
   renderPreviewCanvas();
   fitCanvasToViewport();
+  updateMultiUnitUI();
   hideLoading();
 }
 
@@ -1238,8 +1390,15 @@ function renderAiDesignsSidebar() {
 
 function selectAiDesign(idx, switchToComposite = true) {
   if (!state.aiDoc || !state.aiDoc.designs[idx]) return;
+  const designChanged = state.activeAiDesignIdx !== idx;
   state.activeAiDesignIdx = idx;
   const d = state.aiDoc.designs[idx];
+
+  if (designChanged) {
+    resetMultiUnitToDefaults(switchToComposite);
+  } else if (switchToComposite) {
+    state.multiUnitPopupOpen = true;
+  }
 
   state.fileName = d.name.replace(/[\\/:*?"<>|]/g, '_');
   const hdrInput = document.getElementById('exportFileNameInput');
@@ -1332,6 +1491,7 @@ function loadSvgString(svgText, fileName) {
     }
   }
 
+  resetMultiUnitToDefaults(true);
   processCurrentDesign(true);
 }
 
@@ -1504,6 +1664,368 @@ function processCurrentDesign(fitOnFinish = false) {
   img.src = url;
 }
 
+// ============================================================================
+// Motor de Repetición Multi-Unidad (Plancha / Rollo PDF con Completado de Fila)
+// ============================================================================
+function resetMultiUnitToDefaults(openPopup = true) {
+  state.multiUnit = { ...DEFAULT_MULTI_UNIT };
+  state.multiUnitPopupOpen = Boolean(openPopup);
+
+  const unitQuantityInput = document.getElementById('unitQuantityInput');
+  const sheetMaxWidthMmInput = document.getElementById('sheetMaxWidthMmInput');
+  const gapHorizontalMmInput = document.getElementById('gapHorizontalMmInput');
+  const gapVerticalMmInput = document.getElementById('gapVerticalMmInput');
+  const autoCompleteRowChk = document.getElementById('autoCompleteRowChk');
+
+  if (unitQuantityInput) unitQuantityInput.value = DEFAULT_MULTI_UNIT.quantity;
+  if (sheetMaxWidthMmInput) sheetMaxWidthMmInput.value = DEFAULT_MULTI_UNIT.sheetMaxWidthMm;
+  if (gapHorizontalMmInput) gapHorizontalMmInput.value = DEFAULT_MULTI_UNIT.gapHorizontalMm;
+  if (gapVerticalMmInput) gapVerticalMmInput.value = DEFAULT_MULTI_UNIT.gapVerticalMm;
+  if (autoCompleteRowChk) autoCompleteRowChk.checked = DEFAULT_MULTI_UNIT.autoCompleteRow;
+
+  updateMultiUnitUI();
+}
+
+function computeMultiUnitLayout(unitWPx, unitHPx, dpi, config = state.multiUnit) {
+  const safeUnitW = Math.max(1, unitWPx || 1);
+  const safeUnitH = Math.max(1, unitHPx || 1);
+  const safeDpi = Math.max(36, Number(dpi) || 300);
+  const requestedQty = Math.max(1, Math.min(500, Math.floor(Number(config && config.quantity) || 1)));
+  const maxWidthMm = Math.max(10, Number(config && config.sheetMaxWidthMm) || DEFAULT_MULTI_UNIT.sheetMaxWidthMm);
+  const gapXMm = Math.max(0, Number(config && config.gapHorizontalMm) || 0);
+  const gapYMm = Math.max(0, Number(config && config.gapVerticalMm) || 0);
+  const autoCompleteRow = Boolean(config && config.autoCompleteRow);
+
+  const unitWMm = (safeUnitW / safeDpi) * 25.4;
+  const unitHMm = (safeUnitH / safeDpi) * 25.4;
+
+  // Modo unidad individual: comportamiento 100% idéntico al flujo original
+  if (requestedQty <= 1) {
+    return {
+      isMultiUnit: false,
+      requestedQty: 1,
+      placedQty: 1,
+      extraQty: 0,
+      cols: 1,
+      rows: 1,
+      colsFit: 1,
+      gapXPx: 0,
+      gapYPx: 0,
+      gapXMm: 0,
+      gapYMm: 0,
+      unitWPx: safeUnitW,
+      unitHPx: safeUnitH,
+      unitWMm,
+      unitHMm,
+      sheetWPx: safeUnitW,
+      sheetHPx: safeUnitH,
+      sheetWMm: unitWMm,
+      sheetHMm: unitHMm,
+      unitExceedsSheetWidth: false,
+      autoCompleteRow
+    };
+  }
+
+  const gapXPx = Math.max(0, Math.round((gapXMm / 25.4) * safeDpi));
+  const gapYPx = Math.max(0, Math.round((gapYMm / 25.4) * safeDpi));
+
+  const maxWidthPx = Math.max(1, Math.floor((maxWidthMm / 25.4) * safeDpi + 1e-6));
+  const unitExceedsSheetWidth = safeUnitW > maxWidthPx;
+  const colsFit = unitExceedsSheetWidth
+    ? 1
+    : Math.max(1, Math.floor((maxWidthPx + gapXPx) / (safeUnitW + gapXPx)));
+
+  const rows = Math.max(1, Math.ceil(requestedQty / colsFit));
+  let cols;
+  let placedQty;
+  if (autoCompleteRow) {
+    cols = colsFit;
+    placedQty = rows * cols;
+  } else {
+    cols = Math.min(colsFit, requestedQty);
+    placedQty = requestedQty;
+  }
+  const extraQty = placedQty - requestedQty;
+
+  const sheetWPx = cols * safeUnitW + Math.max(0, cols - 1) * gapXPx;
+  const sheetHPx = rows * safeUnitH + Math.max(0, rows - 1) * gapYPx;
+  const sheetWMm = (sheetWPx / safeDpi) * 25.4;
+  const sheetHMm = (sheetHPx / safeDpi) * 25.4;
+
+  return {
+    isMultiUnit: true,
+    requestedQty,
+    placedQty,
+    extraQty,
+    cols,
+    rows,
+    colsFit,
+    gapXPx,
+    gapYPx,
+    gapXMm,
+    gapYMm,
+    unitWPx: safeUnitW,
+    unitHPx: safeUnitH,
+    unitWMm,
+    unitHMm,
+    sheetWPx,
+    sheetHPx,
+    sheetWMm,
+    sheetHMm,
+    unitExceedsSheetWidth,
+    autoCompleteRow
+  };
+}
+
+function getActiveMultiUnitLayout() {
+  if (!state.widthPx || !state.heightPx) return null;
+  return computeMultiUnitLayout(state.widthPx, state.heightPx, state.dpi, state.multiUnit);
+}
+
+function updateMultiUnitUI() {
+  const popupEl = document.getElementById('multiUnitPopup');
+  const reopenBtn = document.getElementById('btnOpenMultiUnitPopup');
+  const reopenBadge = document.getElementById('multiUnitReopenBadge');
+  const badge = document.getElementById('multiUnitBadge');
+  const summaryEl = document.getElementById('multiUnitSummary');
+  const btnPopupExportPdf = document.getElementById('btnPopupExportPdf');
+  const hasFile = Boolean(state.sourceMode && (state.svgText || state.aiDoc || state.rasterImg));
+  const isIsolatedView = hasFile && state.widthPx > 0 && state.heightPx > 0 && state.activeView !== 'pasteboard';
+
+  if (!isIsolatedView) {
+    if (popupEl) popupEl.style.display = 'none';
+    if (reopenBtn) reopenBtn.style.display = 'none';
+    if (badge && !hasFile) {
+      badge.textContent = '1 unidad';
+      badge.classList.remove('badge-success');
+    }
+    if (summaryEl && !hasFile) {
+      summaryEl.style.display = 'none';
+      summaryEl.innerHTML = '';
+    }
+    return;
+  }
+
+  const layout = getActiveMultiUnitLayout();
+  if (!layout) return;
+
+  if (popupEl) popupEl.style.display = state.multiUnitPopupOpen ? 'block' : 'none';
+  if (reopenBtn) reopenBtn.style.display = state.multiUnitPopupOpen ? 'none' : 'inline-flex';
+  if (reopenBadge) {
+    reopenBadge.textContent = layout.isMultiUnit ? `${layout.placedQty} uds` : '1 ud';
+  }
+
+  document.querySelectorAll('.multi-width-preset').forEach((btn) => {
+    const w = parseFloat(btn.getAttribute('data-width'));
+    btn.classList.toggle('btn-active', Math.abs(state.multiUnit.sheetMaxWidthMm - w) < 0.01);
+  });
+
+  if (btnPopupExportPdf && !btnPopupExportPdf.dataset.exporting) {
+    btnPopupExportPdf.textContent = layout.isMultiUnit
+      ? `⬇ Descargar PDF (${layout.placedQty} uds)`
+      : '⬇ Descargar PDF';
+  }
+
+  if (!layout.isMultiUnit) {
+    if (badge) {
+      badge.textContent = '1 unidad';
+      badge.classList.remove('badge-success');
+    }
+    if (summaryEl) {
+      summaryEl.style.display = 'none';
+      summaryEl.innerHTML = '';
+    }
+    return;
+  }
+
+  if (badge) {
+    badge.textContent = `${layout.placedQty} uds (${layout.cols}×${layout.rows})`;
+    badge.classList.add('badge-success');
+  }
+
+  if (summaryEl) {
+    let statusPillHtml = '';
+    if (layout.extraQty > 0) {
+      statusPillHtml = `<span class="multi-unit-pill">+${layout.extraQty} para completar fila</span>`;
+    } else if (layout.autoCompleteRow || (layout.placedQty % layout.cols === 0)) {
+      statusPillHtml = `<span class="multi-unit-pill neutral">Filas completas</span>`;
+    } else {
+      const lastRowCount = layout.placedQty % layout.cols;
+      statusPillHtml = `<span class="multi-unit-pill neutral">Última fila: ${lastRowCount}/${layout.cols}</span>`;
+    }
+
+    const totalMP = (layout.sheetWPx * layout.sheetHPx) / 1e6;
+    let warningsHtml = '';
+    if (layout.unitExceedsSheetWidth) {
+      warningsHtml += `<div class="multi-unit-warning">El diseño (${layout.unitWMm.toFixed(1)} mm) supera el ancho de hoja (${state.multiUnit.sheetMaxWidthMm} mm); se apila en 1 columna.</div>`;
+    }
+    if (totalMP > 80) {
+      warningsHtml += `<div class="multi-unit-warning">Plancha grande (${totalMP.toFixed(1)} MP). La generación del PDF puede tardar unos segundos.</div>`;
+    }
+
+    summaryEl.innerHTML = `
+      <div class="multi-unit-summary-row">
+        <span>Unidades: <strong>${layout.requestedQty} pedidas &rarr; ${layout.placedQty} en PDF</strong></span>
+        ${statusPillHtml}
+      </div>
+      <div class="multi-unit-summary-row">
+        <span>Grilla: <strong>${layout.cols} col &times; ${layout.rows} ${layout.rows === 1 ? 'fila' : 'filas'}</strong></span>
+        <span>Sep: <strong>${layout.gapXMm} / ${layout.gapYMm} mm</strong></span>
+      </div>
+      <div class="multi-unit-summary-row">
+        <span>Plancha PDF:</span>
+        <strong>${layout.sheetWMm.toFixed(1)} &times; ${layout.sheetHMm.toFixed(1)} mm (${layout.sheetWPx}&times;${layout.sheetHPx} px)</strong>
+      </div>
+      ${warningsHtml}
+    `;
+    summaryEl.style.display = 'flex';
+  }
+}
+
+function onMultiUnitConfigChanged(fitPreview = false) {
+  updateMultiUnitUI();
+  updateDimensionsHeaderBadge();
+  if (state.sourceMode && state.cmykBuffer && state.activeView !== 'pasteboard') {
+    renderPreviewCanvas();
+    if (fitPreview) {
+      fitCanvasToViewport();
+    }
+  }
+}
+
+function mapCanvasEventToUnitPixel(e, canvas) {
+  if (!canvas || !state.widthPx || !state.heightPx) return null;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+
+  const layout = getActiveMultiUnitLayout();
+  const sheetW = layout ? layout.sheetWPx : state.widthPx;
+  const sheetH = layout ? layout.sheetHPx : state.heightPx;
+
+  const sheetX = Math.floor(((e.clientX - rect.left) / rect.width) * sheetW);
+  const sheetY = Math.floor(((e.clientY - rect.top) / rect.height) * sheetH);
+  if (sheetX < 0 || sheetX >= sheetW || sheetY < 0 || sheetY >= sheetH) return null;
+
+  if (!layout || !layout.isMultiUnit) {
+    return {
+      isMultiUnit: false,
+      inGap: false,
+      sheetX,
+      sheetY,
+      unitX: sheetX,
+      unitY: sheetY,
+      col: 0,
+      row: 0,
+      unitIdx: 0
+    };
+  }
+
+  const strideX = layout.unitWPx + layout.gapXPx;
+  const strideY = layout.unitHPx + layout.gapYPx;
+  const col = Math.floor(sheetX / strideX);
+  const row = Math.floor(sheetY / strideY);
+  const unitX = sheetX - col * strideX;
+  const unitY = sheetY - row * strideY;
+  const unitIdx = row * layout.cols + col;
+
+  const inGap = (
+    col < 0 || col >= layout.cols ||
+    row < 0 || row >= layout.rows ||
+    unitX >= layout.unitWPx ||
+    unitY >= layout.unitHPx ||
+    unitIdx >= layout.placedQty
+  );
+
+  return {
+    isMultiUnit: true,
+    inGap,
+    sheetX,
+    sheetY,
+    unitX,
+    unitY,
+    col,
+    row,
+    unitIdx
+  };
+}
+
+function buildTiledSheetBuffers(unitW, unitH, cmykBuf, alphaBuf, spots, layout) {
+  if (!layout || !layout.isMultiUnit || layout.placedQty <= 1) {
+    return {
+      widthPx: unitW,
+      heightPx: unitH,
+      cmyk: cmykBuf,
+      alpha: alphaBuf,
+      spots
+    };
+  }
+
+  const sheetW = layout.sheetWPx;
+  const sheetH = layout.sheetHPx;
+  const totalPixels = sheetW * sheetH;
+  const { cols, placedQty, gapXPx, gapYPx } = layout;
+
+  const sheetCmyk = new Uint8Array(totalPixels * 4);
+  const sheetAlpha = new Uint8Array(totalPixels);
+
+  // Deduplicar buffers Spot que comparten el mismo arreglo pdfIndexed (ej. Spot 1 y Spot 2 con -1px)
+  const tiledPdfIndexedBySource = new Map();
+  const uniqueSources = [];
+  for (let s = 0; s < spots.length; s++) {
+    const src = spots[s].pdfIndexed;
+    if (!tiledPdfIndexedBySource.has(src)) {
+      const dst = new Uint8Array(totalPixels);
+      dst.fill(255); // 255 = 0% tinta en la LUT invertida de canales Spot
+      tiledPdfIndexedBySource.set(src, dst);
+      uniqueSources.push({ src, dst });
+    }
+  }
+
+  const unitCmykRowBytes = unitW * 4;
+
+  for (let u = 0; u < placedQty; u++) {
+    const col = u % cols;
+    const row = Math.floor(u / cols);
+    const x0 = col * (unitW + gapXPx);
+    const y0 = row * (unitH + gapYPx);
+
+    for (let y = 0; y < unitH; y++) {
+      const srcRowOff = y * unitW;
+      const dstRowOff = (y0 + y) * sheetW + x0;
+
+      sheetCmyk.set(
+        cmykBuf.subarray(srcRowOff * 4, srcRowOff * 4 + unitCmykRowBytes),
+        dstRowOff * 4
+      );
+      sheetAlpha.set(
+        alphaBuf.subarray(srcRowOff, srcRowOff + unitW),
+        dstRowOff
+      );
+      for (let s = 0; s < uniqueSources.length; s++) {
+        const pair = uniqueSources[s];
+        pair.dst.set(
+          pair.src.subarray(srcRowOff, srcRowOff + unitW),
+          dstRowOff
+        );
+      }
+    }
+  }
+
+  const sheetSpots = spots.map(sp => ({
+    channel: sp.channel,
+    inkMask: null,
+    pdfIndexed: tiledPdfIndexedBySource.get(sp.pdfIndexed)
+  }));
+
+  return {
+    widthPx: sheetW,
+    heightPx: sheetH,
+    cmyk: sheetCmyk,
+    alpha: sheetAlpha,
+    spots: sheetSpots
+  };
+}
+
 function updateDimensionsHeaderBadge() {
   const badge = document.getElementById('docDimensionsBadge');
   if (!badge) return;
@@ -1513,14 +2035,20 @@ function updateDimensionsHeaderBadge() {
     return;
   }
   badge.style.opacity = '1';
-  const totalW = state.widthPx;
-  const totalH = state.heightPx;
+  const layout = getActiveMultiUnitLayout();
+  const totalW = layout ? layout.sheetWPx : state.widthPx;
+  const totalH = layout ? layout.sheetHPx : state.heightPx;
   const ptW = ((totalW / state.dpi) * 72).toFixed(2);
   const ptH = ((totalH / state.dpi) * 72).toFixed(2);
   const mmW = ((totalW / state.dpi) * 25.4).toFixed(2);
   const mmH = ((totalH / state.dpi) * 25.4).toFixed(2);
-  badge.textContent =
-    `${totalW} × ${totalH} px | ${ptW} × ${ptH} pt | ${mmW} × ${mmH} mm @ ${state.dpi} PPP`;
+  if (layout && layout.isMultiUnit) {
+    badge.textContent =
+      `${layout.placedQty} uds (${layout.cols}×${layout.rows}) | ${mmW} × ${mmH} mm | ${totalW} × ${totalH} px @ ${state.dpi} PPP`;
+  } else {
+    badge.textContent =
+      `${totalW} × ${totalH} px | ${ptW} × ${ptH} pt | ${mmW} × ${mmH} mm @ ${state.dpi} PPP`;
+  }
 }
 
 function prepareSvgForRender(rawSvgText, targetW, targetH) {
@@ -2235,6 +2763,8 @@ function recomputeSpotChannelsAndRender() {
     };
   });
 
+  updateMultiUnitUI();
+  updateDimensionsHeaderBadge();
   renderViewTabs();
   renderPreviewCanvas();
 }
@@ -2349,8 +2879,12 @@ function renderViewTabs() {
     btn.addEventListener('click', () => {
       const prevWasPasteboard = state.activeView === 'pasteboard';
       state.activeView = t.id;
+      if (prevWasPasteboard && t.id !== 'pasteboard') {
+        state.multiUnitPopupOpen = true;
+      }
       renderViewTabs();
       renderPreviewCanvas();
+      updateMultiUnitUI();
       if (prevWasPasteboard || t.id === 'pasteboard') {
         fitCanvasToViewport();
       }
@@ -2458,16 +2992,26 @@ function renderPreviewCanvas() {
 
   const w = state.widthPx;
   const h = state.heightPx;
+  const layout = getActiveMultiUnitLayout();
+  const isMulti = Boolean(layout && layout.isMultiUnit);
   const canvas = document.getElementById('previewCanvas');
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
-    canvas.style.width = `${Math.round(w * state.zoom)}px`;
-    canvas.style.height = `${Math.round(h * state.zoom)}px`;
+
+  const unitCanvas = isMulti ? document.createElement('canvas') : canvas;
+  if (isMulti) {
+    unitCanvas.width = w;
+    unitCanvas.height = h;
+  } else {
+    state.previewScale = 1;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      canvas.style.width = `${Math.round(w * state.zoom)}px`;
+      canvas.style.height = `${Math.round(h * state.zoom)}px`;
+    }
   }
 
-  const ctx = canvas.getContext('2d');
-  const outImg = ctx.createImageData(w, h);
+  const unitCtx = unitCanvas.getContext('2d');
+  const outImg = unitCtx.createImageData(w, h);
   const dst = outImg.data;
   const numPixels = w * h;
 
@@ -2586,7 +3130,50 @@ function renderPreviewCanvas() {
     }
   }
 
-  ctx.putImageData(outImg, 0, 0);
+  unitCtx.putImageData(outImg, 0, 0);
+
+  if (isMulti) {
+    const sheetW = layout.sheetWPx;
+    const sheetH = layout.sheetHPx;
+    const MAX_PREVIEW_DIM = 4096;
+    const MAX_PREVIEW_PIXELS = 12000000;
+    let pScale = 1;
+    if (sheetW > MAX_PREVIEW_DIM || sheetH > MAX_PREVIEW_DIM) {
+      pScale = Math.min(pScale, MAX_PREVIEW_DIM / Math.max(sheetW, sheetH));
+    }
+    if (sheetW * sheetH * pScale * pScale > MAX_PREVIEW_PIXELS) {
+      pScale = Math.min(pScale, Math.sqrt(MAX_PREVIEW_PIXELS / (sheetW * sheetH)));
+    }
+    state.previewScale = pScale;
+
+    const canvasW = Math.max(1, Math.round(sheetW * pScale));
+    const canvasH = Math.max(1, Math.round(sheetH * pScale));
+    if (canvas.width !== canvasW || canvas.height !== canvasH) {
+      canvas.width = canvasW;
+      canvas.height = canvasH;
+      canvas.style.width = `${Math.round(canvasW * state.zoom)}px`;
+      canvas.style.height = `${Math.round(canvasH * state.zoom)}px`;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (state.activeView.startsWith('spot_') && state.spotViewMode === 'plate') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvasW, canvasH);
+    } else {
+      ctx.clearRect(0, 0, canvasW, canvasH);
+    }
+
+    const dw = w * pScale;
+    const dh = h * pScale;
+    const strideX = (w + layout.gapXPx) * pScale;
+    const strideY = (h + layout.gapYPx) * pScale;
+
+    for (let u = 0; u < layout.placedQty; u++) {
+      const col = u % layout.cols;
+      const row = Math.floor(u / layout.cols);
+      ctx.drawImage(unitCanvas, col * strideX, row * strideY, dw, dh);
+    }
+  }
 }
 
 // ============================================================================
@@ -3266,28 +3853,71 @@ async function exportPdfFile() {
   const rawName = (hdrInput && hdrInput.value.trim()) ? hdrInput.value.trim() : state.fileName;
   const cleanTitle = rawName.replace(/\.pdf$/i, '').replace(/[\\/:*?"<>|]/g, '_') || 'Archivo_DTF';
 
+  const layout = getActiveMultiUnitLayout();
+  const isMulti = Boolean(layout && layout.isMultiUnit);
+
+  if (isMulti) {
+    const totalPixels = layout.sheetWPx * layout.sheetHPx;
+    if (totalPixels > 160000000) {
+      const ok = confirm(
+        `La plancha resultante es muy grande (${layout.sheetWPx} × ${layout.sheetHPx} px ≈ ${(totalPixels / 1e6).toFixed(0)} MP).\n` +
+        `Esto puede demorar o consumir mucha memoria.\n¿Deseas continuar con la exportación?`
+      );
+      if (!ok) return;
+    }
+  }
+
   const btn = document.getElementById('btnExportPdf');
+  const popupBtn = document.getElementById('btnPopupExportPdf');
   const origText = btn.textContent;
   btn.disabled = true;
   btn.textContent = 'Generando PDF...';
+  if (popupBtn) {
+    popupBtn.dataset.exporting = '1';
+    popupBtn.disabled = true;
+    popupBtn.textContent = 'Generando PDF...';
+  }
 
   try {
-    const pdfBytes = await generatePdfBytesFromBuffers(
+    if (isMulti) {
+      showLoading(
+        `Generando PDF Multi-Unidad (${layout.placedQty} uds)...`,
+        `Plancha ${layout.cols}×${layout.rows} · ${layout.sheetWMm.toFixed(1)} × ${layout.sheetHMm.toFixed(1)} mm @ ${state.dpi} PPP`
+      );
+      await new Promise(r => setTimeout(r, 30));
+    }
+
+    const tiled = buildTiledSheetBuffers(
       state.widthPx,
       state.heightPx,
-      state.dpi,
-      cleanTitle,
       state.cmykBuffer,
       state.alphaBuffer,
-      state.spotBuffers
+      state.spotBuffers,
+      layout
+    );
+
+    const pdfBytes = await generatePdfBytesFromBuffers(
+      tiled.widthPx,
+      tiled.heightPx,
+      state.dpi,
+      cleanTitle,
+      tiled.cmyk,
+      tiled.alpha,
+      tiled.spots
     );
     triggerBlobDownload(pdfBytes, `${cleanTitle}.pdf`);
   } catch (err) {
     console.error(err);
     alert('Error al generar el PDF: ' + err.message);
   } finally {
+    if (isMulti) hideLoading();
     btn.disabled = false;
     btn.textContent = origText;
+    if (popupBtn) {
+      delete popupBtn.dataset.exporting;
+      popupBtn.disabled = false;
+      updateMultiUnitUI();
+    }
   }
 }
 
@@ -3307,18 +3937,25 @@ function buildAiDesignPdfData(d, activeChannels) {
     rendered.heightPx
   );
 
+  const cache = new Map();
   const spots = activeChannels.map(ch => {
-    const res = computeSpotChannelMask(processed.alpha, processed.widthPx, processed.heightPx, ch.offsetPx, state.clampToAlphaBBox);
+    const key = `${ch.offsetPx}_${state.clampToAlphaBBox}`;
+    if (!cache.has(key)) {
+      cache.set(key, computeSpotChannelMask(processed.alpha, processed.widthPx, processed.heightPx, ch.offsetPx, state.clampToAlphaBBox));
+    }
+    const res = cache.get(key);
     return { channel: ch, inkMask: res.inkMask, pdfIndexed: res.pdfIndexed };
   });
 
-  return {
-    widthPx: processed.widthPx,
-    heightPx: processed.heightPx,
-    cmyk: processed.cmyk,
-    alpha: processed.alpha,
-    spots
-  };
+  const layout = computeMultiUnitLayout(processed.widthPx, processed.heightPx, state.dpi, state.multiUnit);
+  return buildTiledSheetBuffers(
+    processed.widthPx,
+    processed.heightPx,
+    processed.cmyk,
+    processed.alpha,
+    spots,
+    layout
+  );
 }
 
 async function exportSingleAiDesignByIndex(idx, btnEl) {
