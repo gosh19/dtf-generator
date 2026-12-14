@@ -283,7 +283,7 @@ window.AiParser = {
           curElem.heightPt = curElem.maxY - curElem.minY;
           curElem.widthMm = +(curElem.widthPt * 25.4 / 72).toFixed(2);
           curElem.heightMm = +(curElem.heightPt * 25.4 / 72).toFixed(2);
-          // Detectar si es una placa/hoja de fondo simple (un único trazado grande o franja larga > 150mm)
+          // Detectar si es una placa/hoja de fondo simple (rectángulo o rectángulo redondeado grande)
           if (
             curElem.type === 'Path' &&
             curElem.shapes.length === 1 &&
@@ -291,7 +291,8 @@ window.AiParser = {
               (curElem.widthMm >= 100 && curElem.heightMm >= 100) ||
               (curElem.widthMm >= 150 && curElem.heightMm >= 15) ||
               (curElem.heightMm >= 150 && curElem.widthMm >= 15)
-            )
+            ) &&
+            this.isRectangularBgPath(curElem.shapes[0], curElem.widthPt, curElem.heightPt)
           ) {
             curElem.isBgRect = true;
             curElem.name = `Fondo / Hoja (${curElem.widthMm}×${curElem.heightMm} mm)`;
@@ -1001,6 +1002,52 @@ window.AiParser = {
       maxY += halfStroke;
     }
     return { minX, minY, maxX, maxY, widthPt: maxX - minX, heightPt: maxY - minY };
+  },
+
+  /**
+   * Verifica geométricamente si un trazado corresponde a una placa/hoja rectangular
+   * (rectángulo recto o con esquinas redondeadas) para no confundirlo con letras o
+   * figuras largas (como la "T" de un logotipo).
+   */
+  isRectangularBgPath(sh, widthPt, heightPt) {
+    if (!sh || !sh.subpaths || sh.subpaths.length !== 1) return false;
+    const pts = sh.subpaths[0].pts;
+    if (!pts || pts.length < 4 || pts.length > 10) return false;
+    const bboxArea = widthPt * heightPt;
+    if (!(bboxArea > 0)) return false;
+
+    // Muestrear el contorno (incluyendo curvas Bézier de esquinas redondeadas) para calcular su área real
+    const poly = [];
+    let curX = 0, curY = 0;
+    let hasCur = false;
+    for (const pt of pts) {
+      if (pt.cmd === 'C' && hasCur && pt.x1 !== undefined && pt.y1 !== undefined && pt.x2 !== undefined && pt.y2 !== undefined) {
+        const steps = 4;
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const mt = 1 - t;
+          const x = mt * mt * mt * curX + 3 * mt * mt * t * pt.x1 + 3 * mt * t * t * pt.x2 + t * t * t * pt.x;
+          const y = mt * mt * mt * curY + 3 * mt * mt * t * pt.y1 + 3 * mt * t * t * pt.y2 + t * t * t * pt.y;
+          poly.push({ x, y });
+        }
+        curX = pt.x;
+        curY = pt.y;
+      } else if (pt.x !== undefined && pt.y !== undefined) {
+        poly.push({ x: pt.x, y: pt.y });
+        curX = pt.x;
+        curY = pt.y;
+        hasCur = true;
+      }
+    }
+    if (poly.length < 3) return false;
+
+    let area2 = 0;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      area2 += (poly[j].x * poly[i].y) - (poly[i].x * poly[j].y);
+    }
+    const polyArea = Math.abs(area2) * 0.5;
+    const fillRatio = polyArea / bboxArea;
+    return fillRatio >= 0.85;
   },
 
   isVectorBgShape(sh, refWidthPt, refHeightPt) {
