@@ -2931,12 +2931,7 @@ function renderPasteboardMapCanvas() {
     if (state.aiIgnoreLargeBg && el.isBgRect) {
       ctx.globalAlpha = 0.25;
     }
-    if (el.raster) {
-      window.AiParser.drawRasterElementOnCanvas(ctx, el.raster, tx, ty, sc);
-    }
-    for (const sh of el.shapes) {
-      window.AiParser.drawVectorShapeOnCanvas(ctx, sh, tx, ty, sc);
-    }
+    window.AiParser.drawElementOnCanvas(ctx, el, tx, ty, sc);
     ctx.restore();
   }
 

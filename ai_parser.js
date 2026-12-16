@@ -215,6 +215,8 @@ window.AiParser = {
           maxY: -Infinity,
           shapes: [], // { subpaths, fillColor, strokeColor, strokeWidth, fillRule, doFill, doStroke, gradient }
           raster: null,
+          rasters: [],
+          drawOrder: [], // [{ kind: 'shape', shape } | { kind: 'raster', raster }] en orden real de pintado PostScript
           isBgRect: false,
           clip: activeClip ? { ...activeClip } : null
         };
@@ -234,11 +236,12 @@ window.AiParser = {
 
     const recalcElemBBox = (el) => {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      if (el.raster) {
-        if (el.raster.minX < minX) minX = el.raster.minX;
-        if (el.raster.maxX > maxX) maxX = el.raster.maxX;
-        if (el.raster.minY < minY) minY = el.raster.minY;
-        if (el.raster.maxY > maxY) maxY = el.raster.maxY;
+      const rastersList = el.rasters && el.rasters.length > 0 ? el.rasters : (el.raster ? [el.raster] : []);
+      for (const r of rastersList) {
+        if (r.minX < minX) minX = r.minX;
+        if (r.maxX > maxX) maxX = r.maxX;
+        if (r.minY < minY) minY = r.minY;
+        if (r.maxY > maxY) maxY = r.maxY;
       }
       if (el.shapes) {
         for (const sh of el.shapes) {
@@ -278,7 +281,7 @@ window.AiParser = {
     const flushTopElementIfRoot = () => {
       if (uDepth === 0 && starUDepth === 0 && curElem) {
         recalcElemBBox(curElem);
-        if (curElem.minX <= curElem.maxX && (curElem.shapes.length > 0 || curElem.raster)) {
+        if (curElem.minX <= curElem.maxX && (curElem.shapes.length > 0 || curElem.rasters.length > 0 || curElem.raster)) {
           curElem.widthPt = curElem.maxX - curElem.minX;
           curElem.heightPt = curElem.maxY - curElem.minY;
           curElem.widthMm = +(curElem.widthPt * 25.4 / 72).toFixed(2);
@@ -368,7 +371,7 @@ window.AiParser = {
 
             ensureTopElement('Raster', rName);
             curElem.name = rName;
-            curElem.raster = {
+            const rasterObj = {
               psBytes,
               dataStart,
               width: rw,
@@ -381,6 +384,9 @@ window.AiParser = {
               minX, minY, maxX, maxY,
               clip: activeClip ? { ...activeClip } : null
             };
+            if (!curElem.raster) curElem.raster = rasterObj;
+            curElem.rasters.push(rasterObj);
+            curElem.drawOrder.push({ kind: 'raster', raster: rasterObj });
             addCoordToElemBBox(curElem, minX, minY);
             addCoordToElemBBox(curElem, maxX, maxY);
             flushTopElementIfRoot();
@@ -474,7 +480,7 @@ window.AiParser = {
           for (const cp of compoundPaths) {
             for (const sp of cp.subpaths) allSubpaths.push(sp);
           }
-          curElem.shapes.push({
+          const compoundShapeObj = {
             subpaths: allSubpaths,
             fillColor: { ...lastShape.fillColor },
             strokeColor: { ...lastShape.strokeColor },
@@ -487,7 +493,9 @@ window.AiParser = {
             doStroke: lastShape.doStroke,
             gradient: lastShape.gradient,
             clip: activeClip ? { ...activeClip } : null
-          });
+          };
+          curElem.shapes.push(compoundShapeObj);
+          curElem.drawOrder.push({ kind: 'shape', shape: compoundShapeObj });
         }
         compoundPaths = null;
         flushTopElementIfRoot();
@@ -669,6 +677,7 @@ window.AiParser = {
               compoundPaths.push(shapeObj);
             } else {
               curElem.shapes.push(shapeObj);
+              curElem.drawOrder.push({ kind: 'shape', shape: shapeObj });
             }
           }
           curSubpaths = [];
@@ -691,18 +700,23 @@ window.AiParser = {
                 subpaths: curSubpaths.map(sp => ({ pts: sp.pts.map(p => ({ ...p })), closed: sp.closed }))
               };
               activeClip = clipObj;
-              // Si el elemento actual ya tenía un raster incrustado en este bloque (antes de W n),
-              // asociarle la máscara y recortar su bounding box visible
-              if (curElem && curElem.raster && !curElem.raster.clip) {
-                curElem.raster.clip = clipObj;
-                const origMinX = curElem.raster.origMinX !== undefined ? curElem.raster.origMinX : curElem.raster.minX;
-                const origMaxX = curElem.raster.origMaxX !== undefined ? curElem.raster.origMaxX : curElem.raster.maxX;
-                const origMinY = curElem.raster.origMinY !== undefined ? curElem.raster.origMinY : curElem.raster.minY;
-                const origMaxY = curElem.raster.origMaxY !== undefined ? curElem.raster.origMaxY : curElem.raster.maxY;
-                curElem.raster.minX = Math.max(origMinX, cMinX);
-                curElem.raster.maxX = Math.min(origMaxX, cMaxX);
-                curElem.raster.minY = Math.max(origMinY, cMinY);
-                curElem.raster.maxY = Math.min(origMaxY, cMaxY);
+              // Si el elemento actual ya tenía rasters incrustados en este bloque (antes de W n),
+              // asociarles la máscara y recortar su bounding box visible
+              const curRasters = curElem && curElem.rasters && curElem.rasters.length > 0
+                ? curElem.rasters
+                : (curElem && curElem.raster ? [curElem.raster] : []);
+              for (const r of curRasters) {
+                if (!r.clip) {
+                  r.clip = clipObj;
+                  const origMinX = r.origMinX !== undefined ? r.origMinX : r.minX;
+                  const origMaxX = r.origMaxX !== undefined ? r.origMaxX : r.maxX;
+                  const origMinY = r.origMinY !== undefined ? r.origMinY : r.minY;
+                  const origMaxY = r.origMaxY !== undefined ? r.origMaxY : r.maxY;
+                  r.minX = Math.max(origMinX, cMinX);
+                  r.maxX = Math.min(origMaxX, cMaxX);
+                  r.minY = Math.max(origMinY, cMinY);
+                  r.maxY = Math.min(origMaxY, cMaxY);
+                }
               }
               // También asociar el recorte a formas vectoriales creadas dentro de este mismo bloque
               if (curElem && curElem.shapes && curElem.shapes.length > 0) {
@@ -1062,12 +1076,22 @@ window.AiParser = {
     if (!design || !design.elements || design.elements.length === 0) return false;
     let totalItems = 0;
     for (const el of design.elements) {
-      if (el.raster) totalItems++;
-      if (el.shapes) totalItems += el.shapes.length;
+      if (el.drawOrder && el.drawOrder.length > 0) {
+        totalItems += el.drawOrder.length;
+      } else {
+        if (el.raster) totalItems++;
+        if (el.shapes) totalItems += el.shapes.length;
+      }
     }
     if (totalItems <= 1) return false;
     const firstEl = design.elements[0];
-    if (!firstEl || firstEl.raster || !firstEl.shapes || firstEl.shapes.length === 0) return false;
+    if (!firstEl) return false;
+    if (firstEl.drawOrder && firstEl.drawOrder.length > 0) {
+      const firstItem = firstEl.drawOrder[0];
+      if (!firstItem || firstItem.kind !== 'shape') return false;
+      return this.isVectorBgShape(firstItem.shape, design.widthPt, design.heightPt);
+    }
+    if (firstEl.raster || !firstEl.shapes || firstEl.shapes.length === 0) return false;
     return this.isVectorBgShape(firstEl.shapes[0], design.widthPt, design.heightPt);
   },
 
@@ -1090,6 +1114,7 @@ window.AiParser = {
     if (
       design.elements.length === 1 &&
       design.elements[0].raster &&
+      (!design.elements[0].rasters || design.elements[0].rasters.length === 1) &&
       !design.elements[0].raster.clip &&
       (!design.elements[0].shapes || design.elements[0].shapes.length === 0)
     ) {
@@ -1169,13 +1194,7 @@ window.AiParser = {
 
     for (let elIdx = 0; elIdx < design.elements.length; elIdx++) {
       const el = design.elements[elIdx];
-      if (el.raster) {
-        this.drawRasterElementOnCanvas(ctx, el.raster, tx, ty, scale);
-      }
-      for (let shIdx = 0; shIdx < el.shapes.length; shIdx++) {
-        if (skipFirstBgShape && elIdx === 0 && shIdx === 0) continue;
-        this.drawVectorShapeOnCanvas(ctx, el.shapes[shIdx], tx, ty, scale);
-      }
+      this.drawElementOnCanvas(ctx, el, tx, ty, scale, skipFirstBgShape && elIdx === 0);
     }
 
     const imgData = ctx.getImageData(0, 0, unrotW, unrotH);
@@ -1255,6 +1274,30 @@ window.AiParser = {
     const g = Math.round(255 * (1 - m) * (1 - k));
     const b = Math.round(255 * (1 - y) * (1 - k));
     return `rgb(${r},${g},${b})`;
+  },
+
+  drawElementOnCanvas(ctx, el, tx, ty, scale, skipFirstShape = false) {
+    if (el.drawOrder && el.drawOrder.length > 0) {
+      for (let i = 0; i < el.drawOrder.length; i++) {
+        const item = el.drawOrder[i];
+        if (skipFirstShape && i === 0 && item.kind === 'shape') continue;
+        if (item.kind === 'raster') {
+          this.drawRasterElementOnCanvas(ctx, item.raster, tx, ty, scale);
+        } else {
+          this.drawVectorShapeOnCanvas(ctx, item.shape, tx, ty, scale);
+        }
+      }
+      return;
+    }
+    if (el.raster) {
+      this.drawRasterElementOnCanvas(ctx, el.raster, tx, ty, scale);
+    }
+    if (el.shapes) {
+      for (let shIdx = 0; shIdx < el.shapes.length; shIdx++) {
+        if (skipFirstShape && shIdx === 0) continue;
+        this.drawVectorShapeOnCanvas(ctx, el.shapes[shIdx], tx, ty, scale);
+      }
+    }
   },
 
   drawVectorShapeOnCanvas(ctx, sh, tx, ty, scale) {
